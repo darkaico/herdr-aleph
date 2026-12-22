@@ -1,0 +1,11 @@
+.DS_Store
+node_modules/
+# Written by the Herdr app into every mod folder.
+mods/*/gpui-kit.d.ts
+mods/*/herdr.d.ts
+mods/*/jsconfig.json
+mods/*/*.error
+# Built by `pnpm build` (or on `pnpm install`).
+mods/*/bin/
+# Legacy private snapshots
+roadmap/

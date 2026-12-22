@@ -1,0 +1,8 @@
+{
+  "place": "none",
+  "title": "Aleph",
+  "overlay": { "kind": "dialog", "width": 560, "height": 800 },
+  "palette": [
+    { "title": "Aleph", "command": "mod.open", "args": { "name": "herdr-aleph" }, "words": "assistant aleph borges jarvis" }
+  ]
+}

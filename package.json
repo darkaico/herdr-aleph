@@ -1,0 +1,24 @@
+{
+  "name": "herdr-aleph",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "description": "Aleph for the Herdr app: the point that sees everything on your machine",
+  "license": "MIT",
+  "packageManager": "pnpm@10.12.4",
+  "engines": {
+    "node": ">=20.6"
+  },
+  "scripts": {
+    "build": "sh scripts/build-sensors.sh",
+    "postinstall": "sh scripts/build-sensors.sh",
+    "test": "node --import ./tests/stubs/loader.mjs --test tests/*.test.mjs",
+    "check": "herdr-app check mods/herdr-aleph",
+    "link": "sh scripts/link.sh",
+    "unlink": "sh scripts/link.sh --remove",
+    "open": "herdr-app do mod.open --name herdr-aleph"
+  },
+  "dependencies": {
+    "ws": "^8.23.4"
+  }
+}
