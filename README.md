@@ -38,6 +38,8 @@ Activity, inventory and machine data stay local. Aleph does not start agent daem
 
 ## Contributing
 
+Open a pull request from a topic branch to `main`. Choose a clear title and summarize the change in the description. Both become part of the squash commit. Resolve review threads and wait for **Aleph checks** before merging. CI builds the sensor reader and runs the tests on macOS with Node.js 24. Herdr validation runs locally.
+
 Run `pnpm test` for synthetic Node tests and `pnpm check` to load the mod in Herdr. Verify both compact and expanded placements. Use synthetic examples in issues and pull requests.
 
 Released under the [MIT license](LICENSE).
