@@ -7,6 +7,7 @@
 - [x] Combine installed skills and keep Claude MCP details.
 - [x] Put system readings last across placements.
 - [x] Show the compact bar and expanded panel in the README with synthetic readings.
+- [x] Document Codex and Claude data sources and refresh behavior with sequence diagrams.
 
 ## Owner checks
 
