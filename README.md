@@ -30,7 +30,8 @@ Aleph reads Codex quotas from local logs. For Claude quotas, it uses your Claude
 
 ## Other readings and privacy
 
-- **Toolkit** lists discovered skill folders in `~/.agents/skills`, `$CODEX_HOME/skills`, Claude skills and enabled Claude plugins. Both means the same folder name occurs for both providers. This inventory does not establish activation or identical contents. Hover over the counts for sources. Claude MCP details can include project names. Review these before sharing screenshots.
+- **Toolkit** refreshes local skills, MCP entries, plugins and personal agents every minute in expanded views. Filter by provider or select **Both** for exact name matches. Matching names do not guarantee identical content or live connections. Click a category to open it or click again to close it. Counts show totals across providers. Use the filters to narrow the open list, use **+N more** to expand it and hover over names for origins. **Disabled*** means at least one source is disabled. Claude MCP details can include project names.
+- **Codex defaults** come from the top level of `$CODEX_HOME/config.toml` (normally `~/.codex/config.toml`). Session overrides may differ. Toolkit reads configured servers and plugins, checks versioned plugin cache manifests and includes standard skill folders from the newest matching enabled installation. Unverified means the expected installation record or manifest was missing. Agent discovery covers Codex config and personal agent files in each provider’s agents directory. Aleph does not scan project directories.
 - **System** shows available temperatures, memory and battery. Sensor coverage varies by hardware.
 
 Activity, inventory and machine data stay local. Aleph does not start agent daemons. Missing tools, permissions or provider data can leave readings unavailable.

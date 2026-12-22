@@ -249,6 +249,7 @@ function limitCard(ui, provider, shown, right, claude = false) {
     ? ui.sessions ? `${ui.sessions.busy} busy · ${ui.sessions.total} sessions` : "activity unavailable"
     : activityText(ui.activity);
   return card(ui).gap(z(ui, 4, 12)).child(head).children(rows)
+    .when(!claude && Boolean(ui.toolkit?.defaults), el => el.child(note(ui, "Defaults · " + ui.toolkit.defaults)))
     .children(activity.split(" · ").map(line => note(ui, line)));
 }
 
@@ -261,66 +262,50 @@ const alephRule = (ui) =>
     .child(reading(ui, "ℵ", HUD.outline, 11))
     .child(div().flex_1().h(1).bg(HUD.track));
 
-/** "SKILLS 25": a caption and its count. */
-const tally = (ui, word, count, color) => h_flex().gap(6).items_baseline().child(label(ui, word)).child(reading(ui, count == null ? "–" : String(count), color));
-
-/** An MCP server: a dot and its name, dimmed when it's set up for one project only (named in the sidebar). */
-const server = (ui, m, i) =>
-  h_flex()
-    .id(`aleph-mcp-${i}`)
-    .flex_none()
-    .min_w(0)
-    .gap(6)
-    .items_center()
-    .tooltip(m.tip)
-    .child(div().flex_none().size(6).rounded(3).bg(m.dim ? `${HUD.outline}66` : HUD.violet))
-    .child(reading(ui, m.name, m.dim ? HUD.outline : HUD.textSoft, 11).flex_none())
-    .when(ui.compact && Boolean(m.project), (el) => el.child(mono(div().min_w(0).truncate().text_size(11).text_color(HUD.outline), ui).child(`· ${m.project}`)));
-
-/** The names: the user's skills as chips, the other sources counted, the MCP servers. */
-function toolkitDetails(ui, t) {
-  const wrap = () => h_flex().flex_wrap().gap(z(ui, 4, 6));
-  const servers = t.mcp.map((m, i) => server(ui, m, i));
-  return v_flex()
-    .gap(z(ui, 6, 8))
-    .when(t.mine.length > 0, (el) =>
-      el.child(
-        wrap()
-          .children(t.mine.map((name) => tag(ui, name)))
-          .when(t.more.length > 0, (w) => w.child(tag(ui, `+${t.more.length}`, HUD.outline).id("aleph-skills-more").tooltip(t.more.join("\n")))),
-      ),
-    )
-    .when(t.groups.length > 0, (el) => el.child(note(ui, t.groups.join(" · "))))
-    .child(!servers.length ? note(ui, "No MCP servers set up.") : ui.compact ? v_flex().gap(4).children(servers) : wrap().gap_x(14).children(servers));
-}
-
-/** Installed skills and Claude MCP servers. In the sidebar the counts fold the names away. */
 export function toolkit(ui) {
   const t = ui.toolkit;
-  const foldable = Boolean(t);
-  const open = ui.toolkitOpen;
-  const caret = foldable ? [reading(ui, open ? "▾" : "▸", HUD.outline, 11)] : [];
-  const head = h_flex()
-    .id("aleph-toolkit")
-    .justify_between()
-    .items_center()
-    .gap(8)
-    .when(Boolean(t), (el) => el.tooltip(t.tooltip))
-    .when(foldable, (el) =>
-      el
-        .cursor_pointer()
-        .rounded(2)
-        .hover((s) => s.bg(HUD.cardHigh))
-        .on_click((_e, cx) => {
-          cx.stop_propagation();
-          ui.act.toggleToolkit?.();
-        }),
-    )
-    .child(h_flex().gap(6).items_center().children(caret).child(tally(ui, "Skills", t?.skillCount, HUD.cyan)))
-    .child(tally(ui, "Claude MCP", t?.mcpCount, HUD.violet));
-  const part = card(ui).child(label(ui, "Toolkit")).gap(z(ui, 6, 8)).child(alephRule(ui)).child(head);
-  if (!t) return ui.compact ? part : part.child(note(ui, "Reading…"));
-  return open ? part.child(toolkitDetails(ui, t)) : part;
+  const panel = card(ui).child(label(ui, "Toolkit")).gap(z(ui, 6, 8)).child(alephRule(ui));
+  if (!t) return panel.child(note(ui, "Reading…"));
+  const button = (el, id, action) => el.id("aleph-" + id).cursor_pointer().hover(style => style.bg(HUD.track)).on_click((_e, cx) => {
+    cx.stop_propagation();
+    action();
+  });
+  const wrap = () => h_flex().flex_wrap().gap(4);
+  const categories = t.sections.filter(section => section.total);
+  const active = categories.find(section => section.key === ui.category);
+  const row = wrap();
+  for (const section of categories) {
+    const { key, total } = section;
+    const selected = section === active;
+    const title = (selected ? "▾ " : "▸ ") + key.toUpperCase() + " " + total;
+    row.child(button(tag(ui, title, selected ? HUD.cyan : HUD.textSoft), key, () => ui.act.category(key)));
+  }
+  if (categories.length) panel.child(row);
+  else if (!t.warnings.length) panel.child(note(ui, "No tools found"));
+  panel.children(t.warnings.map(w => note(ui, w)));
+  if (!active) return panel;
+
+  const filters = ["All", "Codex", "Claude", "Both"].map(value =>
+    button(tag(ui, value, t.filter === value ? HUD.cyan : HUD.textSoft), "filter-" + value, () => ui.act.filter(value)));
+  panel.child(wrap().children(filters));
+  const { key, items, limit } = active;
+  if (!items.length) return panel.child(note(ui, "No matches for this filter"));
+  const more = key + "-more";
+  const expanded = ui.sectionState(more);
+  const visible = expanded ? items : items.slice(0, limit);
+  for (const provider of ["Both", "Claude", "Codex"]) {
+    const group = visible.filter(item => item.provider === provider);
+    if (!group.length) continue;
+    panel.child(wrap().child(note(ui, provider)).children(group.map((item, i) =>
+      mono(div().min_w(0).truncate().px(6).py(2).rounded(4).bg(HUD.cardHigh).text_size(11)
+        .text_color(item.disabled ? HUD.amberSoft : HUD.textSoft), ui)
+        .id(`aleph-${key}-${provider}-${i}`).tooltip(item.tip).child(item.name + (item.disabled ? " · disabled*" : "")))));
+  }
+  if (items.length > limit) {
+    const title = expanded ? "Show less" : "+" + (items.length - limit) + " more";
+    panel.child(h_flex().child(button(tag(ui, title, HUD.cyan), more, () => ui.act.section(more, !expanded))));
+  }
+  return panel;
 }
 
 const usageTooltip = (ui) => ui.usage.map((r) => `Claude ${r.label.toLowerCase()} ${r.value}${r.reset ? ` · ${r.reset}` : ""}`);
