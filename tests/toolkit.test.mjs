@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { textOf } from "gpui-kit";
 import { state } from "herdr";
-import { enabledPlugins, parseSkillPaths, parseMcp, toolkitView, SKILL_CHIPS } from "../mods/herdr-aleph/system.js";
+import { claudePlugins, parseSkillPaths, parseMcp, toolkitView, SKILL_CHIPS } from "../mods/herdr-aleph/system.js";
 import { Feed } from "../mods/herdr-aleph/feed.js";
 import Aleph from "../mods/herdr-aleph/main.js";
 import { mainLayout } from "./fixtures-layout.mjs";
@@ -37,12 +37,15 @@ const FOUND = [
 ].join("\n");
 
 test("only enabled, installed plugins count", () => {
-  assert.deepEqual(enabledPlugins(SETTINGS, INSTALLED), [{ name: "superpowers", path: SP }]);
-  assert.deepEqual(enabledPlugins("nope", null), []);
+  const plugins = claudePlugins(SETTINGS, INSTALLED);
+  assert.equal(plugins[0].path, SP);
+  assert.equal(plugins[1].disabled, true);
+  assert.equal(plugins[2].path, null);
+  assert.deepEqual(claudePlugins("nope", null), []);
 });
 
 test("skills are sorted by where they come from: yours, claude.ai, a plugin", () => {
-  const skills = parseSkillPaths(FOUND, { cfg: CFG, plugins: enabledPlugins(SETTINGS, INSTALLED) });
+  const skills = parseSkillPaths(FOUND, { cfg: CFG, plugins: claudePlugins(SETTINGS, INSTALLED).filter(p => p.path && !p.disabled) });
   assert.deepEqual(
     skills.map((s) => `${s.source}:${s.name}`),
     ["superpowers:brainstorming", "user:brand", "claude.ai:docs", "claude.ai:pdf", "superpowers:tdd", "user:ui-styling", "superpowers:writing-plans"],
@@ -61,7 +64,7 @@ test("MCP servers: user, claude.ai connectors, plugins, and project ones tagged 
   assert.deepEqual(parseMcp("{broken", []), []);
 });
 
-test("the view groups other sources and caps the user's chips", () => {
+test("the view retains origins and sets the chip limit", () => {
   const skills = [
     ...Array.from({ length: SKILL_CHIPS + 2 }, (_, i) => ({ name: `s${i}`, source: "user" })),
     { name: "a", source: "superpowers" },
@@ -69,11 +72,10 @@ test("the view groups other sources and caps the user's chips", () => {
     { name: "c", source: "frontend-design" },
   ];
   const v = toolkitView({ skills, mcp: [{ name: "blender", scope: "project", project: "site" }] });
-  assert.equal(v.skillCount, SKILL_CHIPS + 5);
-  assert.equal(v.mine.length, SKILL_CHIPS);
-  assert.equal(v.more.length, 5);
-  assert.deepEqual(v.groups, ["superpowers ×2", "frontend-design"]);
-  assert.deepEqual(v.mcp, [{ name: "blender", dim: true, project: "site", tip: "only in site" }]);
+  assert.equal(v.sections[0].items.length, SKILL_CHIPS + 5);
+  assert.equal(v.sections[0].limit, SKILL_CHIPS);
+  assert.match(v.tooltip, /superpowers/);
+  assert.match(v.sections[1].items[0].tip, /blender.*site/);
   assert.equal(toolkitView(null), null);
 });
 
@@ -117,41 +119,58 @@ function view(p) {
   state.shared = { layout: "my-main" };
   const v = new Aleph();
   v.init({}, { timer: { every() {} }, notify() {}, spawn() {} });
-  v.feed.toolkit = { skills: parseSkillPaths(FOUND, { cfg: CFG, plugins: enabledPlugins(SETTINGS, INSTALLED) }), mcp: parseMcp(CLAUDE_JSON) };
+  v.feed.toolkit = { skills: parseSkillPaths(FOUND, { cfg: CFG, plugins: claudePlugins(SETTINGS, INSTALLED).filter(p => p.path && !p.disabled) }), mcp: parseMcp(CLAUDE_JSON) };
   return v;
 }
 
-test("the dialog names the skills and servers; the sidebar shows only the counts", () => {
-  const dialog = textOf(view({ overlay: "o1" }).render());
-  assert.match(dialog, /SKILLS 7/);
-  assert.match(dialog, /MCP 4/);
-  assert.match(dialog, /brand/);
-  assert.match(dialog, /superpowers ×3 · claude\.ai ×2/);
-  assert.match(dialog, /Gmail/);
-  assert.match(dialog, /blender/);
-});
-
-test("in the sidebar the counts fold the names away, and it remembers", () => {
-  const v = view({ spot: "left" });
-  const open = textOf(v.render());
-  assert.match(open, /▾/);
-  assert.match(open, /SKILLS 7/);
-  assert.match(open, /Gmail/);
-  assert.match(open, /blender · site/);
-  v.ui().act.toggleToolkit();
-  assert.equal(state.shared["herdr-aleph.toolkit-open"], false);
-  const closed = textOf(v.render());
-  assert.match(closed, /▸/);
-  assert.match(closed, /SKILLS 7/);
-  assert.doesNotMatch(closed, /Gmail|brand/);
-  v.ui().act.toggleToolkit();
-  assert.match(textOf(v.render()), /Gmail/);
-});
+for (const placement of [{ overlay: "o1" }, { spot: "left" }]) {
+  test("one click opens, switches or folds Toolkit in " + (placement.spot || "dialog"), () => {
+    const v = view(placement);
+    const render = () => textOf(v.render());
+    assert.match(render(), /▸ SKILLS 7.*▸ MCP 4/s);
+    assert.doesNotMatch(render(), /PLUGINS 0|AGENTS 0|Gmail|brand|Both/);
+    v.ui().act.category("skills");
+    assert.match(render(), /▾ SKILLS 7.*▸ MCP 4.*brand/s);
+    assert.equal(render().match(/SKILLS 7/g).length, 1);
+    v.ui().act.category("mcp");
+    assert.match(render(), /▸ SKILLS 7.*▾ MCP 4.*Gmail/s);
+    assert.doesNotMatch(render(), /brand/);
+    v.ui().act.filter("Both");
+    assert.match(render(), /▾ MCP 4.*No matches/s);
+    v.ui().act.category("mcp");
+    assert.doesNotMatch(render(), /Gmail|brand|Both|No matches/);
+  });
+}
 
 test("shared names count once and retain their origins", () => {
   const skills = parseSkillPaths(["/a/x", "/c/x", "/c/y", "/d/skills/y", "/d/skills/z"].map(p => p + "/SKILL.md").join("\n"),
     { cfg: "/d", codexRoots: ["/a", "/c"] });
   const result = toolkitView({ skills });
-  assert.deepEqual(result.mine, ["Codex · x", "Both · y", "Claude · z"]);
+  assert.deepEqual(result.sections[0].items.map(i => i.provider + " · " + i.name), ["Both · y", "Claude · z", "Codex · x"]);
   assert.match(result.tooltip, /\.agents, Codex home/);
+});
+
+test("filters include shared names and sections expand independently", () => {
+  const v = view({ spot: "left" });
+  v.feed.toolkit.skills = Array.from({ length: 10 }, (_, i) => ({ name: "skill" + i, source: "user" }));
+  v.feed.toolkit.skills.push({ name: "skill0", provider: "Codex", source: ".agents" });
+  v.ui().act.category("skills");
+  assert.match(textOf(v.render()), /\+2 more/);
+  v.ui().act.section("skills-more", true);
+  assert.match(textOf(v.render()), /skill9/);
+  for (const filter of ["Both", "Codex"]) {
+    v.ui().act.filter(filter);
+    assert.match(textOf(v.render()), /SKILLS 10\D.*skill0/s);
+    assert.doesNotMatch(textOf(v.render()), /skill9|Gmail/);
+  }
+  v.ui().act.category("skills");
+  assert.doesNotMatch(textOf(v.render()), /skill0/);
+});
+
+test("extended reader failure keeps Claude inventory", async () => {
+  const { feed } = toolkitFeed();
+  feed.deps.inventoryPath = "/missing";
+  await feed.pollToolkit();
+  assert.equal(feed.toolkit.mcp.length, 4);
+  assert.match(feed.toolkit.warnings.join(), /unavailable/);
 });

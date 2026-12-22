@@ -1,5 +1,12 @@
 # Aleph
 
+## M7 — Unified Toolkit
+
+- [x] Compare local skills, MCP entries, plugins and agents by provider and origin.
+- [x] Open one category directly from its count and hide empty categories.
+- [x] Add folding, filters, expandable lists and configured Codex defaults.
+- [x] Test synthetic inventories, sensitive field exclusion and partial failures.
+
 ## M6 — Public release preparation
 
 - [x] Remove portfolio scanning and project briefings.

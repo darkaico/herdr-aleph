@@ -19,6 +19,7 @@
     "open": "herdr-app do mod.open --name herdr-aleph"
   },
   "dependencies": {
+    "smol-toml": "^1.9.1",
     "ws": "^8.23.4"
   }
 }

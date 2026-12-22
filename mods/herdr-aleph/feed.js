@@ -13,7 +13,7 @@ const SESSIONS_SCRIPT = `
     jq -r 'select(.cwd) | if .status == "busy" then "busy" else "other" end' "$f" || exit 1
   done
 `;
-import { parseSensors, memoryFrom, memoryParts, parseUsage, parseBattery, enabledPlugins, parseSkillPaths, parseMcp } from "./system.js";
+import { parseSensors, memoryFrom, memoryParts, parseUsage, parseBattery, claudePlugins, parseSkillPaths, parseMcp } from "./system.js";
 
 const SENSORS_EVERY = 5000;
 const MEMORY_EVERY = 3000;
@@ -192,7 +192,7 @@ export class Feed {
     });
   }
 
-  /** The skills and MCP servers Claude Code has: its config files, read only. */
+  /** Local provider inventory: its config files, read only. */
   pollToolkit() {
     const { home, readText } = this.deps;
     if (!home || !readText) return;
@@ -201,16 +201,22 @@ export class Feed {
       const cfg = `${home}/.claude`;
       const read = (path) => readText(path).catch(() => null);
       const [settings, installed, claudeJson] = await Promise.all([read(`${cfg}/settings.json`), read(`${cfg}/plugins/installed_plugins.json`), read(`${home}/.claude.json`)]);
-      const plugins = enabledPlugins(settings, installed);
-      const [found, ...mcpTexts] = await Promise.all([
+      const configured = claudePlugins(settings, installed);
+      const plugins = configured.filter(p => p.path && !p.disabled);
+      const [extra, found, ...mcpTexts] = await Promise.all([
+        this.deps.inventoryPath ? this.deps.exec("sh", ["-c", 'PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"; exec node "$1"', "sh", this.deps.inventoryPath], { timeout: 5000 })
+          .then(r => r.code === 0 ? JSON.parse(r.stdout) : null).catch(() => null) : null,
         this.deps.exec("sh", ["-c", SKILLS_SCRIPT, "sh", `${cfg}/skills`, ...codexRoots, ...plugins.map((p) => `${p.path}/skills`)], { timeout: 5000 }),
         ...plugins.map((p) => read(`${p.path}/.mcp.json`)),
       ]);
       const root = found.stdout?.match(/^codex=(.+)/)?.[1];
       if (root) codexRoots.push(root);
       const next = {
-        skills: parseSkillPaths(found.code === 0 ? found.stdout : "", { cfg, plugins, codexRoots }),
-        mcp: parseMcp(claudeJson, plugins.map((p, i) => ({ plugin: p.name, text: mcpTexts[i] })).filter((m) => m.text)),
+        ...extra,
+        warnings: extra?.warnings ?? ["Extended inventory unavailable"],
+        plugins: [...configured.map(({ name, source, disabled }) => ({ name, source, disabled })), ...(extra?.plugins ?? [])],
+        skills: parseSkillPaths(found.code === 0 ? found.stdout : "", { cfg, plugins, codexRoots }).concat(extra?.skills ?? []),
+        mcp: parseMcp(claudeJson, plugins.map((p, i) => ({ plugin: p.name, text: mcpTexts[i] })).filter((m) => m.text)).concat(extra?.mcp ?? []),
       };
       this.changed(this.toolkit, next);
       this.toolkit = next;

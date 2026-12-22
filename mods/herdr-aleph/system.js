@@ -242,17 +242,18 @@ const json = (text) => {
   }
 };
 
-/** settings.json's enabledPlugins × installed_plugins.json → [{name, path}] for the plugins that are on. */
-export function enabledPlugins(settingsText, installedText) {
+/** Only enabled installations contribute skill and server paths. */
+export function claudePlugins(settingsText, installedText) {
   const on = json(settingsText)?.enabledPlugins ?? {};
   const installed = json(installedText)?.plugins ?? {};
   return Object.entries(on)
-    .filter(([, enabled]) => enabled === true)
-    .map(([key]) => {
+    .filter(([, enabled]) => typeof enabled === "boolean")
+    .map(([key, enabled]) => {
       const entry = [].concat(installed[key] ?? [])[0];
-      return entry?.installPath ? { name: key.split("@")[0], path: entry.installPath } : null;
-    })
-    .filter(Boolean);
+      const [name, market] = key.split("@");
+      const path = typeof entry?.installPath === "string" ? entry.installPath : null;
+      return { name, path, disabled: !enabled, source: (market || "Claude") + (path ? " · installed" : " · unverified") };
+    });
 }
 
 /**
@@ -313,43 +314,31 @@ export const SKILL_CHIPS = 8;
 
 const MCP_TIP = { user: "everywhere", connector: "claude.ai connector", plugin: "from a plugin" };
 
-/** What the toolkit part of the Claude card shows, or null before the first reading. */
-export function toolkitView(t) {
+export function toolkitView(t, filter = "All") {
   if (!t) return null;
-  const skills = t.skills ?? [];
-  const mcp = t.mcp ?? [];
-  const inventory = new Map();
-  for (const { name, provider = "Claude", source } of skills) {
-    if (!inventory.has(name)) inventory.set(name, new Map());
-    const providers = inventory.get(name);
-    if (!providers.has(provider)) providers.set(provider, []);
-    providers.get(provider).push(source);
-  }
-  const mine = [...inventory].map(([name, providers]) =>
-    `${providers.size > 1 ? "Both" : [...providers.keys()][0]} · ${name}`);
-  const counts = new Map();
-  for (const s of skills) if (!s.provider && s.source !== "user") counts.set(s.source, (counts.get(s.source) ?? 0) + 1);
-  const groups = [...counts].map(([source, count]) => ({ source, count })).sort((a, b) => b.count - a.count || a.source.localeCompare(b.source));
-  const servers = mcp.map((m) => ({
-    name: m.name,
-    dim: m.scope === "project",
-    project: m.scope === "project" ? m.project : null,
-    tip: m.scope === "project" ? `only in ${m.project}` : m.scope === "plugin" ? `from ${m.plugin}` : MCP_TIP[m.scope],
-  }));
-  const groupText = groups.map((g) => (g.count > 1 ? `${g.source} ×${g.count}` : g.source));
-  return {
-    skillCount: inventory.size,
-    mcpCount: mcp.length,
-    mine: mine.slice(0, SKILL_CHIPS),
-    more: mine.slice(SKILL_CHIPS),
-    groups: groupText,
-    mcp: servers,
-    tooltip: [
-      `Skills (${inventory.size})`,
-      ...[...inventory].map(([name, providers]) =>
-        `${name} · ${[...providers].map(([p, sources]) => p + " (" + sources.join(", ") + ")").join(", ")}`),
-      `Claude MCP (${mcp.length})`,
-      ...servers.map((m) => `  ${m.name} · ${m.tip}`),
-    ].join("\n"),
-  };
+  const tooltip = [];
+  const sections = ["skills", "mcp", "plugins", "agents"].map(key => {
+    const names = new Map();
+    const disabled = new Set();
+    for (const item of t[key] ?? []) {
+      const provider = item.provider ?? "Claude";
+      if (item.disabled) disabled.add(item.name);
+      if (!names.has(item.name)) names.set(item.name, new Map());
+      const providers = names.get(item.name);
+      if (!providers.has(provider)) providers.set(provider, new Set());
+      const source = item.source ?? item.project ?? item.plugin ?? MCP_TIP[item.scope] ?? item.scope;
+      providers.get(provider).add(source + (item.disabled ? " · disabled" : ""));
+    }
+    const items = [];
+    for (const [name, providers] of names) {
+      const provider = providers.size > 1 ? "Both" : [...providers.keys()][0];
+      if (filter !== "All" && filter !== provider && !providers.has(filter)) continue;
+      const tip = name + " · " + [...providers].map(([p, sources]) => p + " (" + [...sources].join(", ") + ")").join(", ");
+      items.push({ name, provider, tip, disabled: disabled.has(name) });
+    }
+    items.sort((a,b) => a.provider.localeCompare(b.provider) || a.name.localeCompare(b.name));
+    tooltip.push(key + " (" + items.length + ")", ...items.map(i => i.tip));
+    return { key, items, total: names.size, limit: SKILL_CHIPS };
+  });
+  return { sections, filter, tooltip: tooltip.join("\n"), defaults: t.defaults?.join(" · "), warnings: t.warnings ?? [] };
 }

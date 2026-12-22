@@ -34,7 +34,7 @@ import * as views from "./views.js";
 const SHIPPED = ["main", "terminals", "win98"];
 const TICK = 1000;
 // Whether the sidebar shows the skills and MCP servers unfolded (persisted by Herdr; open by default).
-const TOOLKIT_OPEN = "herdr-aleph.toolkit-open";
+const TOOLKIT_CATEGORY = "herdr-aleph.toolkit-category";
 
 /** The last Claude usage reading, kept in Herdr's data folder for this mod. */
 function usageStore() {
@@ -68,6 +68,7 @@ export default class Aleph extends View {
       exec,
       now: () => Date.now(),
       sensorsBin: mac ? `${appHome()}/mods/${MOD}/bin/aleph-sensors` : null,
+      inventoryPath: mac && !checking() ? `${appHome()}/mods/${MOD}/inventory.mjs` : null,
       activityPath: mac && !checking() ? `${appHome()}/mods/${MOD}/activity.mjs` : null,
       codexHome: mac && !checking() ? home() : null,
       usage: !checking(), // no network call while `herdr-app check` loads the mod
@@ -156,14 +157,17 @@ export default class Aleph extends View {
       codex: codexView(this.feed?.codex, this.now.getTime()),
       usage: usageRows(this.feed?.usage, this.now.getTime()),
       usageNote: this.feed?.usageError ?? null,
-      toolkit: toolkitView(this.feed?.toolkit),
-      toolkitOpen: shared(TOOLKIT_OPEN) !== false,
+      toolkit: toolkitView(this.feed?.toolkit, shared("aleph-filter") || "All"),
+      sectionState: key => shared("aleph-section-" + key),
+      category: shared(TOOLKIT_CATEGORY),
       act: {
         open: () => run("mod.open", { name: MOD }),
         close: () => p.overlay && closeOverlay(p.overlay),
         menu: () => openOverlay({ mod: MOD, kind: "popup", ...views.MENU_SIZE, props: { view: "menu" } }),
         place: (spot) => this.place(spot),
-        toggleToolkit: () => setShared(TOOLKIT_OPEN, shared(TOOLKIT_OPEN) === false),
+        filter: value => setShared("aleph-filter", value),
+        section: (key, value) => setShared("aleph-section-" + key, value),
+        category: key => setShared(TOOLKIT_CATEGORY, shared(TOOLKIT_CATEGORY) === key ? "" : key),
       },
     };
   }
