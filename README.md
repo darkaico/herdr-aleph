@@ -2,6 +2,12 @@
 
 See Codex and Claude usage, installed skills and Mac health in the [Herdr](https://herdr.dev) desktop app. The name comes from the tiny sphere in Borges’s *El Aleph*.
 
+<img src="docs/images/status-bar.png" width="414" alt="Aleph status bar showing Codex and Claude usage, CPU temperature and memory">
+
+<img src="docs/images/aleph.png" width="480" alt="Expanded Aleph panel showing session and weekly quotas, agent activity, installed skills and the start of system readings">
+
+*Both views use synthetic data. Click the bar to open the panel.*
+
 ## Install on macOS
 
 Install Herdr and launch it once. You’ll need Node.js 20.6 or later, pnpm 10, jq and Xcode Command Line Tools. From a checkout run
@@ -16,13 +22,7 @@ Installation compiles the local sensor reader. Linking points Herdr at this chec
 
 ## Readings and privacy
 
-The compact bars prioritize session usage. Here’s a synthetic example.
-
-```text
-ℵ ALEPH   CODEX 32%   CLAUDE 42%   CPU 41°C   MEM 55%
-```
-
-Open the panel for details. Each source works independently.
+Each source works independently.
 
 - **Codex** reads recent local usage snapshots under `$CODEX_HOME/sessions` (default `~/.codex/sessions`) once a minute. Quotas may lag other devices. A Node helper uses ws over the local app-server socket to count loaded threads and waits. It sends only aggregate counts to the HUD.
 - **Claude** uses the local Claude Code sign-in from Keychain or the credentials file to request usage from Anthropic’s OAuth usage endpoint. Aleph caches the last usage reading in Herdr’s mod data. Busy and total counts come from live local Claude session files. Expanded views refresh activity every ten seconds without inference calls.

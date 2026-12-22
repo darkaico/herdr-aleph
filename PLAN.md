@@ -6,6 +6,7 @@
 - [x] Show Codex and Claude quotas and aggregate activity first.
 - [x] Combine installed skills and keep Claude MCP details.
 - [x] Put system readings last across placements.
+- [x] Show the compact bar and expanded panel in the README with synthetic readings.
 
 ## Owner checks
 
