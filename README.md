@@ -1,12 +1,14 @@
 # Aleph for Herdr
 
-See Codex and Claude usage, installed skills and Mac health in the [Herdr](https://herdr.dev) desktop app. The name comes from the tiny sphere in Borges’s *El Aleph*.
+Track Codex and Claude usage, agent activity and Mac health in [Herdr](https://herdr.dev). The name comes from the tiny sphere in Borges’s *El Aleph*.
 
-<img src="docs/images/status-bar.png" width="414" alt="Aleph status bar showing Codex and Claude usage, CPU temperature and memory">
+<img src="docs/images/status-bar.png" width="339" alt="Aleph status bar showing Codex and Claude session usage, CPU temperature and memory use">
 
-<img src="docs/images/aleph.png" width="480" alt="Expanded Aleph panel showing session and weekly quotas, agent activity, installed skills and the start of system readings">
+Click the bar to compare session and weekly quotas, see which agents are busy and check system temperatures.
 
-*Both views use synthetic data. Click the bar to open the panel.*
+<img src="docs/images/aleph.png" width="556" alt="Aleph dashboard with side-by-side Codex and Claude quotas, an above-pace warning, Toolkit counts and three temperature gauges">
+
+*All screenshots were captured in Herdr 0.1.21 with synthetic data.*
 
 ## Install on macOS
 
@@ -30,9 +32,13 @@ Open **⋯ → Customize…** or **Show in… → Customize…**. Changes save i
 - Pick readings for both bars. The preview uses sample values. Narrow bars keep overflow readings in the tooltip. BAT shows battery charge, Wi-Fi shows download and upload in Mbps, and ACT combines running Codex threads and busy Claude sessions.
 - Turn on **Privacy mode** to hide network and Toolkit names, including tooltips and configured defaults. Counts and readings stay visible. This changes presentation only.
 
+<img src="docs/images/customize.png" width="393" alt="Customize Aleph with section visibility and ordering, bar preview, density choices and privacy mode enabled">
+
 ## Wi-Fi
 
 By default, the dialog and sidebar show Wi-Fi under System. Visible placements with Wi-Fi selected share local readings of the current connection every five seconds and traffic counters every two seconds. The graphs show the last minute of downloads and uploads, including local transfers. Each graph scales to its own peak, the highest sampled rate in the last minute while visible. This includes traffic from manual tests. Link speed measures the wireless connection to the access point. If macOS hides the network name, hover over Connected for guidance or check Control Center → Wi-Fi.
+
+<img src="docs/images/wifi.png" width="556" alt="Customized system view showing memory pressure, battery life, Wi-Fi signal and separate download and upload graphs">
 
 **Run speed test** uses macOS networkQuality on the Wi-Fi interface. It can saturate the connection and use significant data for up to 30 seconds. Tests only run on click. Idle latency comes from the same test when available. Aleph keeps the latest successful result in memory and clears it on a detected network change. When the name is unavailable, switching networks on the same interface between samples can go undetected.
 
