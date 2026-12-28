@@ -1,5 +1,17 @@
 # Aleph
 
+## M17 — Herdr gallery listing
+
+- [ ] Make a copied mod folder work without the repository's npm packages or a separate sensor build.
+- [ ] Add RECIPE.md and preview.png, then the herdr-mod topic once the owner approves listing.
+
+## M16 — v0.1.0 release
+
+- [x] Verify the README install from a fresh clone with an isolated Herdr home.
+- [x] Set the version to 0.1.0 and write the release notes.
+- [ ] Complete the live placement and keyboard checks left open in M11 and M9.
+- [ ] Tag v0.1.0 after owner approval, wait for the Intel and Apple Silicon builds, then publish the GitHub release.
+
 ## M15 — Polling, CPU and battery impact
 
 - [x] Compare placement demand against M12 with synthetic data. Keep quota and temperature summaries current while folded, skip hidden details and stop closed-drawer memory reads.
@@ -95,4 +107,4 @@ Verified with 70 passing tests, `pnpm check` and separate Herdr checks of the me
 ## Owner checks
 
 - [x] Confirm repository name, copyright attribution and artwork rights.
-- [ ] Review the release candidate and approve publication.
+- [x] Review the release candidate and approve publication.
