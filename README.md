@@ -73,3 +73,5 @@ Open a pull request from a topic branch to `main`. Choose a clear title and summ
 Run `pnpm test` for synthetic Node tests and `pnpm check` to load the mod in Herdr. Verify both compact and expanded placements. Use synthetic examples in issues and pull requests.
 
 Released under the [MIT license](LICENSE).
+
+Aleph is an independent community mod, not affiliated with or endorsed by Herdr.
