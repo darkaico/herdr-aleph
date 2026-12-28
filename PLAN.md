@@ -46,7 +46,8 @@ Verified with 70 passing tests, `pnpm check` and separate Herdr checks of the me
 - [x] Adapt status and tab bars to measured width, prioritizing quotas and adding miniature usage bars.
 - [x] Show quota bars, system readings and available activity totals in the open drawer.
 - [x] Exercise resize events, fallback layouts and drawer states with synthetic readings.
-- [ ] Verify live placement fit and refresh screenshots using synthetic readings.
+- [x] Refresh README screenshots in Herdr with synthetic readings.
+- [ ] Verify live placement fit across window sizes.
 
 ## M10 — Smarter visualizations
 
