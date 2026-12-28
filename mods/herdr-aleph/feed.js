@@ -1,3 +1,5 @@
+import { SECTIONS, DEFAULT_BAR } from "./preferences.js";
+import { Wifi } from "./wifi.js";
 import { CODEX_SCRIPT, parseCodex } from "./codex.js";
 // Where the readings come from, polled gently and shared by every copy that
 // loads this module: a copy calls `feed.poll()` on its timer, and a poll that
@@ -5,15 +7,20 @@ import { CODEX_SCRIPT, parseCodex } from "./codex.js";
 
 const SESSIONS_SCRIPT = `
   [ -r "$1" ] && [ -x "$1" ] || exit 1
-  for f in "$1"/*.json; do
+  dir=$1
+  set --
+  for f in "$dir"/*.json; do
     [ -f "$f" ] || continue
-    pid=$(basename "$f" .json)
+    pid=\${f##*/}
+    pid=\${pid%.json}
     case "$pid" in *[!0-9]*|"") continue;; esac
     kill -0 "$pid" 2>/dev/null || continue
-    jq -r 'select(.cwd) | if .status == "busy" then "busy" else "other" end' "$f" || exit 1
+    set -- "$@" "$f"
   done
+  [ "$#" -gt 0 ] || exit 0
+  exec jq -r 'select(.cwd) | if .status == "busy" then "busy" elif .status == "idle" then "idle" else "other" end' "$@"
 `;
-import { parseSensors, memoryFrom, memoryParts, parseUsage, parseBattery, claudePlugins, parseSkillPaths, parseMcp } from "./system.js";
+import { parseSensors, memoryFrom, memoryParts, fmtGb, parseUsage, parseBattery, claudePlugins, parseSkillPaths, parseMcp } from "./system.js";
 
 const SENSORS_EVERY = 5000;
 const MEMORY_EVERY = 3000;
@@ -43,6 +50,7 @@ export class Feed {
   constructor(deps) {
     this.deps = deps;
     this.sensors = null;
+    this.wifi = new Wifi();
     this.memory = null; // {total, used, app, wired, compressed, free, pressure, level}, bytes
     this.battery = null; // {pct, state, minutes, onAC}, or null without a battery
     this.error = null; // the sensor reader's last failure, if it's failing
@@ -70,6 +78,10 @@ export class Feed {
     try {
       await body();
     } catch (e) {
+      if (kind === "memory" && this.memory) {
+        this.memory = null;
+        this.version++;
+      }
       if (kind === "sensors") this.error = String(e?.message ?? e);
       if (kind === "usage") this.setUsageError("Couldn't reach Claude.");
     } finally {
@@ -81,10 +93,20 @@ export class Feed {
     if (JSON.stringify(before) !== JSON.stringify(after)) this.version++;
   }
 
-  /** Refresh what's due. `memory: false` skips memory, battery and the toolkit (bars only need sensors and usage). */
-  async poll({ memory = true } = {}) {
-    const jobs = [this.pollSensors(), this.pollUsage(), this.pollCodex()];
-    if (memory) jobs.push(this.pollActivity(), this.pollMemory(), this.pollBattery(), this.pollToolkit(), this.pollSessions());
+  /** Compact placements refresh memory less often and skip expanded details. */
+  async poll({ memory = true, activity = memory, folded = () => false,
+    metrics = memory ? SECTIONS : DEFAULT_BAR } = {}) {
+    const jobs = [];
+    const needs = key => metrics.includes(key);
+    if (needs("Temperature")) jobs.push(this.pollSensors());
+    if (needs("Claude")) jobs.push(this.pollUsage());
+    if (needs("Codex")) jobs.push(this.pollCodex());
+    if (needs("Wi-Fi") && this.deps.wifi) jobs.push(this.wifi.poll(this.deps, !folded("Wi-Fi")).then(updated => { if (updated) this.version++; }));
+    if (needs("Memory") && this.deps.sensorsBin) jobs.push(this.pollMemory(memory ? MEMORY_EVERY : 15000));
+    if (activity && !folded("Codex") && (needs("Active agents") || needs("Codex"))) jobs.push(this.pollActivity());
+    if (activity && !folded("Claude") && (needs("Active agents") || needs("Claude"))) jobs.push(this.pollSessions());
+    if (needs("Battery")) jobs.push(this.pollBattery());
+    if (needs("Toolkit")) jobs.push(this.pollToolkit());
     await Promise.all(jobs);
   }
 
@@ -141,6 +163,7 @@ export class Feed {
       this.at.usage = Math.max(this.at.usage, s.at);
       if (!this.usage) {
         this.usage = s.usage;
+        this.usageAt = s.at;
         this.version++;
       }
     } catch {
@@ -151,7 +174,7 @@ export class Feed {
   async save(usage) {
     const store = this.deps.store;
     if (!store) return;
-    const text = JSON.stringify({ at: this.deps.now(), usage });
+    const text = JSON.stringify({ at: this.usageAt, usage });
     try {
       await store.write(text, this.saved);
       this.saved = text;
@@ -177,6 +200,7 @@ export class Feed {
       this.setUsageError(null);
       this.changed(this.usage, next);
       this.usage = next;
+      this.usageAt = this.deps.now();
       await this.save(next);
     });
   }
@@ -232,7 +256,7 @@ export class Feed {
         const r = await this.deps.exec("sh", ["-c", SESSIONS_SCRIPT, "sh", `${home}/.claude/sessions`], { timeout: 5000 });
         if (r.code === 0) {
           const states = r.stdout.split("\n").filter(Boolean);
-          next = { total: states.length, busy: states.filter(s => s === "busy").length };
+          next = { total: states.length, busy: states.filter(s => s === "busy").length, idle: states.filter(s => s === "idle").length };
         }
       } finally {
         this.changed(this.sessions, next);
@@ -241,16 +265,15 @@ export class Feed {
     });
   }
 
-  pollMemory() {
-    return this.run("memory", MEMORY_EVERY, async () => {
+  pollMemory(interval = MEMORY_EVERY) {
+    return this.run("memory", interval, async () => {
       const [vm, sys] = await Promise.all([
         this.deps.exec("vm_stat", [], { timeout: 5000 }),
         this.deps.exec("sysctl", ["-n", "hw.memsize", "kern.memorystatus_level", "kern.memorystatus_vm_pressure_level"], { timeout: 5000 }),
       ]);
-      if (vm.code !== 0 || sys.code !== 0) return;
-      const next = memoryFrom(vm.stdout, sys.stdout);
+      const next = vm.code === 0 && sys.code === 0 ? memoryFrom(vm.stdout, sys.stdout) : null;
       // Bytes move every poll; redraw only when a shown figure does.
-      const shown = (m) => m && [memoryParts(m).map((p) => p.value), m.pressure, m.level];
+      const shown = (m) => m && [memoryParts(m).map((p) => p.value), fmtGb(m.app), fmtGb(m.wired), fmtGb(m.compressed), m.level];
       this.changed(shown(this.memory), shown(next));
       this.memory = next;
     });

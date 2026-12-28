@@ -3,9 +3,10 @@
 
 import { div, svg, PathBuilder, Background } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { SPOTS, MOD } from "./placement.js";
+import { SPOTS, MOD, SIZES } from "./placement.js";
+import { visibleSections, systemGroup, DENSITIES, METRICS } from "./preferences.js";
 import { activityText } from "./codex.js";
-import { fmtTemp, tempLevel } from "./system.js";
+import { fmtTemp, tempLevel, readingAge, fmtGb } from "./system.js";
 
 // Big Caslon ships with macOS: the closest to the design's Libre Caslon Text.
 const SERIF = "Big Caslon";
@@ -24,11 +25,12 @@ export const HUD = {
   surface: "#10131C", // the panel itself
   card: "#181B24", // section cards (surface-container-low)
   cardHigh: "#1C1F28", // cards inside cards, buttons (surface-container)
-  track: "#272A33", // empty rings and bar cells (surface-container-high)
-  hover: "#272A33",
+  track: "#393F4D", // empty rings and bar cells (surface-container-high)
+  hover: "#303847",
   outline: "#87929A", // labels, captions, the art
   text: "#E0E2EE",
   textSoft: "#BDC8D1",
+  mint: "#6EE7B7",
   cyan: "#38BDF8", // normal readings (primary-container)
   violet: "#CEBDFF", // the week's limit (secondary)
   orbViolet: "#A78BFA",
@@ -55,20 +57,41 @@ const reading = (ui, text, color = HUD.text, size = 12) => mono(div().text_size(
 
 const note = (ui, text) => reading(ui, text, HUD.outline);
 
-const card = (ui) => v_flex().rounded(4).bg(HUD.card).p(z(ui, 8, 16));
+const spacing = (ui, small, big) => z(ui, small, big) + (ui.prefs.density === "Compact" ? -4 : ui.prefs.density === "Comfortable" ? 4 : 0);
+const card = (ui) => v_flex().rounded(4).bg(HUD.card).p(spacing(ui, 8, 16));
 
 /** A small mono tag on the raised card colour: a skill's name, or the base of a button. */
 const tag = (ui, text, color = HUD.textSoft) => mono(div().flex_none().px(8).py(3).rounded(4).bg(HUD.cardHigh).text_size(11).text_color(color), ui).child(text);
 
+function control(el, action, name) {
+  const activate = cx => {
+    cx.stop_propagation();
+    action(cx);
+  };
+  return el.cursor_pointer().tab_index(0)
+    .when(Boolean(name), e => e.accessibility_label(name))
+    .hover(style => style.bg(HUD.hover))
+    .focus(style => style.bg(HUD.track).text_color(HUD.cyan))
+    .on_key_down((event, cx) => {
+      if (!event.is_held && ["enter", "space"].includes(event.keystroke)) activate(cx);
+    })
+    .on_click((_event, cx) => activate(cx));
+}
+
 const chip = (id, text, color, onClick, ui) =>
-  tag(ui, text, color)
-    .id(id)
-    .cursor_pointer()
-    .hover((s) => s.bg(HUD.hover).text_color(HUD.text))
-    .on_click((_e, cx) => {
-      cx.stop_propagation();
-      onClick();
-    });
+  control(tag(ui, text, color).id(id).py(5), onClick,
+    text === "⋯" ? "Show Aleph in…" : text === "✕" ? "Close Aleph" : text);
+
+function heading(ui, title, summary, color = HUD.textSoft) {
+  const key = "fold-" + title;
+  const closed = ui.compact && ui.sectionState(key);
+  const row = h_flex().items_center().justify_between().gap(6)
+    .child(label(ui, (ui.compact ? closed ? "▸ " : "▾ " : "") + title, HUD.text, z(ui, 13, 12)));
+  if (closed && summary) row.child(reading(ui, summary, color).min_w(0).truncate());
+  if (!ui.compact) return row;
+  return control(row.id(key).py(4).rounded(3), () => ui.act.section(key, !closed),
+    (closed ? "Expand " : "Collapse ") + title);
+}
 
 /** A row of separate cells filled to `share`; a cell that's partly filled shows dimmer. */
 function cells(n, share, color, { height, gap }) {
@@ -183,29 +206,89 @@ export function sensors(ui) {
 
 const gbNumber = (value) => value.replace(/ GB$/, "");
 
-/** Memory: what's used of the total, as one row of cells. */
+/** Physical memory by category, with the remaining track showing available memory. */
 export function memory(ui) {
   const m = ui.memory;
   if (!m) return card(ui).gap(8).child(label(ui, "Memory")).child(note(ui, ui.memoryNote ?? "Reading…"));
   const [used, free] = ui.memoryParts;
   const total = `${Math.round(m.total / 1024 ** 3)} GB`;
-  const summary = ui.compact ? `${gbNumber(used.value)} / ${total}` : `${used.value} used · ${free.value} free`;
-  return card(ui)
-    .gap(z(ui, 4, 8))
+  const summary = ui.compact || ui.paired ? `${gbNumber(used.value)} / ${total}` : `${used.value} used · ${free.value} free`;
+  const parts = [
+    ["Apps", m.app, HUD.cyan],
+    ["Wired", m.wired, HUD.violet],
+    ["Compressed", m.compressed, HUD.mint],
+  ];
+  const pressure = { ok: "Normal", warm: "Warning", hot: "Critical" }[m.level] ?? "Unavailable";
+  const scale = Math.max(m.total, m.app + m.wired + m.compressed);
+  return card(ui).gap(z(ui, 6, 8))
     .child(h_flex().justify_between().items_center().gap(8).child(label(ui, "Memory")).child(reading(ui, summary)))
-    .child(cells(z(ui, 10, 16), used.share, levelHue(m.level), ui.compact ? { height: 6, gap: 2 } : { height: 10, gap: 4 }));
+    .child(h_flex().w_full().h(z(ui, 7, 10)).rounded(2).overflow_hidden().bg(HUD.track)
+      .children(parts.map(([, bytes, color]) => div().h_full().w((100 * bytes / scale) + "%").bg(color))))
+    .child(h_flex().flex_wrap().justify_between().gap(6).children(parts.map(([name, bytes, color]) =>
+      v_flex().child(reading(ui, name, color, 11)).child(reading(ui, fmtGb(bytes), HUD.textSoft)))))
+    .child(h_flex().justify_between().child(note(ui, "Pressure")).child(reading(ui, pressure, levelHue(m.level, HUD.textSoft))));
+}
+
+function wifi(ui) {
+  const { info, history, running, failed, result } = ui.wifi;
+  const header = h_flex().items_center().justify_between();
+  const box = card(ui).gap(6);
+  const title = heading(ui, "Wi-Fi", info?.state || "Unavailable");
+  if (ui.compact && ui.sectionState("fold-Wi-Fi")) return box.child(title);
+  header.child(title.flex_1());
+  if (!info?.device) return box.child(header).child(note(ui, info?.state ?? "Wi-Fi unavailable"));
+  header.gap(8).child(note(ui, "60s"));
+  const { signal, link, band } = info;
+  const strength = signal >= -55 ? 4 : signal >= -67 ? 3 : signal >= -75 ? 2 : 1;
+  const quality = ["", "Weak", "Fair", "Good", "Excellent"][strength];
+  if (signal < 0) {
+    header.child(h_flex().items_end().gap(2).children([1, 2, 3, 4].map(i =>
+      div().w(3).h(i * 3).bg(i <= strength ? HUD.cyan : HUD.track))));
+  }
+  const details = [band, signal < 0 && `${quality} · ${signal} dBm`, link > 0 && `Link ${Math.round(link)} Mbps`];
+  const name = ui.prefs.privacy ? null : info.ssid?.replace(/[\x00-\x1f]/g, " ");
+  box.child(header).child(reading(ui, name || "Connected").min_w(0).truncate()
+    .id("aleph-wifi-name").tooltip(ui.prefs.privacy ? "Network name hidden" : name || "macOS withheld the network name. Check Wi-Fi in Control Center."))
+    .child(note(ui, details.filter(Boolean).join(" · ")));
+  const rate = n => n == null ? "–" : n > 0 && n < 0.1 ? "<0.1" : n.toFixed(1);
+  const traffic = (key, title, color) => {
+    const peak = Math.max(0, ...history.map(p => p[key]));
+    const graph = h_flex().w_full().h(16).items_end().gap(1)
+      .children(Array.from({ length: 30 }, (_, i) => {
+        const value = history[i + history.length - 30]?.[key];
+        const height = value ? Math.max(2, Math.round(16 * value / peak)) : 1;
+        return div().flex_1().h(height).bg(value == null ? HUD.track : color);
+      }));
+    return v_flex().flex_1().min_w(0)
+      .child(label(ui, title, color))
+      .child(reading(ui, rate(history.at(-1)?.[key]) + " Mbps", HUD.text, z(ui, 14, 16)).font_medium())
+      .child(graph)
+      .child(reading(ui, "Peak " + rate(history.length ? peak : null) + " Mbps", HUD.outline, 11));
+  };
+  box.child(h_flex().gap(8).child(traffic("down", "↓ Download", HUD.cyan)).child(traffic("up", "↑ Upload", HUD.violet)));
+  if (result) {
+    const age = readingAge(result.time, Date.now());
+    const latency = result.latency == null ? "" : ` · ${result.latency} ms idle`;
+    box.child(note(ui, "Last speed test · " + age + latency))
+      .child(reading(ui, `↓ ${rate(result.down)} Mbps   ↑ ${rate(result.up)} Mbps`));
+  }
+  if (failed) box.child(reading(ui, "Speed test failed", HUD.amberSoft));
+  if (running) return box.child(note(ui, "Testing speed…"));
+  const warning = "Uses bandwidth for up to 30 seconds.";
+  return box.child(h_flex().child(chip("aleph-speed", "Run speed test", HUD.textSoft, ui.act.speed, ui)
+    .tooltip(warning).accessibility_label("Run speed test. " + warning)));
 }
 
 /** Battery: how much charge is left, and how long it lasts or takes to fill. */
 export function battery(ui) {
   const b = ui.battery;
-  const summary = ui.compact ? b.value : `${b.value} · ${b.detail}`;
+  const summary = ui.compact || ui.paired ? b.value : `${b.value} · ${b.detail}`;
   const color = b.charging ? HUD.cyan : levelHue(b.level, HUD.cyan);
   return card(ui)
     .gap(z(ui, 4, 8))
     .child(h_flex().justify_between().items_center().gap(8).child(label(ui, "Battery")).child(reading(ui, summary, b.level === "ok" ? HUD.text : color)))
     .child(cells(z(ui, 10, 16), b.share, color, ui.compact ? { height: 6, gap: 2 } : { height: 10, gap: 4 }))
-    .when(ui.compact && Boolean(b.detail), (el) => el.child(note(ui, b.detail)));
+    .when((ui.compact || ui.paired) && Boolean(b.detail), (el) => el.child(note(ui, b.detail)));
 }
 
 const PENDING_LIMITS = [
@@ -221,14 +304,29 @@ export function usage(ui) {
     ui.usageNote ?? (ui.usage.length ? "USED" : "Reading…"), true);
 }
 
+function sessionText(s) {
+  if (!s) return "activity unavailable";
+  if (!s.total) return "no sessions";
+  const other = s.total - s.busy - s.idle;
+  return [s.busy && s.busy + " busy", s.idle && s.idle + " idle", other && other + " unknown"].filter(Boolean).join(" · ");
+}
+
 function limitCard(ui, provider, shown, right, claude = false) {
   const rightColor = claude && ui.usageNote ? HUD.amberSoft : HUD.outline;
+  const session = shown.find(r => r.id === "session");
+  const warning = claude && ui.usageNote;
+  if (warning && ui.compact) right = warning.includes("rate limiting") ? "Rate limited" : "Read failed";
+  if (warning && ui.usageAge) right += " · " + ui.usageAge;
+  const title = heading(ui, provider, warning ? right : session?.value || "–", warning ? HUD.amberSoft : session && limitHue(session));
+  if (ui.compact && ui.sectionState("fold-" + provider)) return card(ui).child(title);
   const head = h_flex()
     .justify_between()
     .items_center()
     .gap(8)
-    .child(label(ui, provider))
-    .child(mono(div().min_w(0).truncate().text_size(z(ui, 11, 12)).text_color(rightColor), ui).child(right));
+    .child(title.flex_1())
+    .child(mono(div().min_w(0).truncate().text_size(z(ui, 11, 12)).text_color(rightColor), ui)
+      .when(Boolean(warning), el => el.id("claude-warning").tooltip(ui.usageNote).accessibility_label(ui.usageNote))
+      .child(right));
   const rows = shown.map((r) => {
     const line = h_flex()
       .justify_between()
@@ -240,17 +338,30 @@ function limitCard(ui, provider, shown, right, claude = false) {
           .min_w(0)
           .gap(8)
           .items_center()
-          .when(Boolean(r.reset), (el) => el.child(mono(div().min_w(0).truncate().text_size(12).text_color(HUD.outline), ui).child(r.reset)))
-          .child(reading(ui, r.value, limitHue(r))),
+          .when(Boolean(r.reset) && !ui.columns, (el) => el.child(mono(div().min_w(0).truncate().text_size(12).text_color(HUD.outline), ui)
+            .id(provider + "-reset-" + r.id).tooltip(r.reset).child(ui.compact ? r.reset.replace(/^resets (in )?/, "") : r.reset)))
+          .child(reading(ui, r.value, limitHue(r), ui.columns && r.id === "session" ? 20 : z(ui, 14, 16)).font_medium().flex_none()),
       );
-    return v_flex().gap(4).child(line).child(cells(10, r.share, limitHue(r), ui.compact ? { height: 6, gap: 2 } : { height: 8, gap: 4 }));
+    const height = z(ui, 6, 8);
+    const bar = div().relative().w_full().h(height).rounded(1).bg(HUD.track)
+      .child(div().h_full().w(r.share + "%").bg(limitHue(r)));
+    const paced = r.elapsed != null && !warning;
+    if (paced) {
+      const hint = `${r.elapsed}% of window elapsed · ${r.value} used`;
+      bar.id(provider + "-pace-" + r.id).tooltip(hint).accessibility_label(hint)
+        .child(div().absolute().left(r.elapsed + "%").top(-2).w(3).h(height + 4).bg(HUD.text)
+          .border_l_1().border_color(HUD.ink));
+    }
+    const row = v_flex().gap(4).child(line).child(bar);
+    if (ui.columns && r.reset) row.child(note(ui, r.reset));
+    const above = paced && Math.round(r.share) > r.elapsed;
+    return row.when(above, el => el.child(reading(ui, "Above pace · " + r.elapsed + "% elapsed", HUD.amberSoft, 11)));
   });
-  const activity = claude
-    ? ui.sessions ? `${ui.sessions.busy} busy · ${ui.sessions.total} sessions` : "activity unavailable"
-    : activityText(ui.activity);
+  const activity = claude ? sessionText(ui.sessions) : activityText(ui.activity);
   return card(ui).gap(z(ui, 4, 12)).child(head).children(rows)
-    .when(!claude && Boolean(ui.toolkit?.defaults), el => el.child(note(ui, "Defaults · " + ui.toolkit.defaults)))
-    .children(activity.split(" · ").map(line => note(ui, line)));
+    .when(!claude && !ui.prefs.privacy && !ui.prefs.hidden.includes("Toolkit") && Boolean(ui.toolkit?.defaults), el => el.child(note(ui, "Defaults · " + ui.toolkit.defaults)))
+    .child(h_flex().flex_wrap().gap(6).children(activity.split(" · ").map(line =>
+      reading(ui, line, /running|busy/.test(line) ? HUD.mint : /approval|input|failed/.test(line) ? HUD.amberSoft : HUD.outline))));
 }
 
 /** The thin rule between the limits and the toolkit, with the ℵ in it. */
@@ -264,12 +375,12 @@ const alephRule = (ui) =>
 
 export function toolkit(ui) {
   const t = ui.toolkit;
-  const panel = card(ui).child(label(ui, "Toolkit")).gap(z(ui, 6, 8)).child(alephRule(ui));
+  const count = t?.sections.reduce((sum, section) => sum + section.total, 0);
+  const panel = card(ui).child(heading(ui, "Toolkit", t ? count + " tools" : "Reading…")).gap(z(ui, 6, 8));
+  if (ui.compact && ui.sectionState("fold-Toolkit")) return panel;
+  if (!ui.compact) panel.child(alephRule(ui));
   if (!t) return panel.child(note(ui, "Reading…"));
-  const button = (el, id, action) => el.id("aleph-" + id).cursor_pointer().hover(style => style.bg(HUD.track)).on_click((_e, cx) => {
-    cx.stop_propagation();
-    action();
-  });
+  const button = (el, id, action) => control(el.id("aleph-" + id).py(4), action);
   const wrap = () => h_flex().flex_wrap().gap(4);
   const categories = t.sections.filter(section => section.total);
   const active = categories.find(section => section.key === ui.category);
@@ -278,7 +389,9 @@ export function toolkit(ui) {
     const { key, total } = section;
     const selected = section === active;
     const title = (selected ? "▾ " : "▸ ") + key.toUpperCase() + " " + total;
-    row.child(button(tag(ui, title, selected ? HUD.cyan : HUD.textSoft), key, () => ui.act.category(key)));
+    const tab = tag(ui, title, selected ? HUD.cyan : HUD.textSoft)
+      .when(ui.compact, el => el.px(5).bg(HUD.card).border_b_1().border_color(selected ? HUD.cyan : HUD.card));
+    row.child(button(tab, key, () => ui.act.category(key)));
   }
   if (categories.length) panel.child(row);
   else if (!t.warnings.length) panel.child(note(ui, "No tools found"));
@@ -290,16 +403,25 @@ export function toolkit(ui) {
   panel.child(wrap().children(filters));
   const { key, items, limit } = active;
   if (!items.length) return panel.child(note(ui, "No matches for this filter"));
+  if (ui.prefs.privacy) {
+    for (const provider of ["Both", "Claude", "Codex"]) {
+      const total = items.filter(item => item.provider === provider).length;
+      if (total) panel.child(reading(ui, provider + " · " + total));
+    }
+    return panel;
+  }
   const more = key + "-more";
   const expanded = ui.sectionState(more);
   const visible = expanded ? items : items.slice(0, limit);
   for (const provider of ["Both", "Claude", "Codex"]) {
     const group = visible.filter(item => item.provider === provider);
     if (!group.length) continue;
-    panel.child(wrap().child(note(ui, provider)).children(group.map((item, i) =>
+    if (ui.compact) panel.child(label(ui, provider));
+    panel.child(wrap().when(!ui.compact, el => el.child(note(ui, provider))).children(group.map((item, i) =>
       mono(div().min_w(0).truncate().px(6).py(2).rounded(4).bg(HUD.cardHigh).text_size(11)
-        .text_color(item.disabled ? HUD.amberSoft : HUD.textSoft), ui)
-        .id(`aleph-${key}-${provider}-${i}`).tooltip(item.tip).child(item.name + (item.disabled ? " · disabled*" : "")))));
+        .text_color(item.disabled ? HUD.outline : HUD.textSoft), ui)
+        .id(`aleph-${key}-${provider}-${i}`).tooltip(item.tip)
+        .when(item.disabled, el => el.accessibility_label(item.name + " disabled")).child((item.disabled ? "○ " : "") + item.name))));
   }
   if (items.length > limit) {
     const title = expanded ? "Show less" : "+" + (items.length - limit) + " more";
@@ -340,7 +462,7 @@ function hudHeader(ui, { greetingId, buttons }) {
     .truncate()
     .text_size(12)
     .text_color(HUD.textSoft)
-    .when(ui.compact, (el) => el.cursor_pointer().hover((s) => s.text_color(HUD.text)).on_click(() => act.open()))
+    .when(ui.compact, (el) => control(el, act.open, "Open Aleph"))
     .child(ui.greeting);
   const title = h_flex().gap(z(ui, 8, 10)).items_baseline().min_w(0).child(wordmark(ui, z(ui, 14, 20))).child(greet);
   return h_flex()
@@ -367,8 +489,38 @@ function hudHeader(ui, { greetingId, buttons }) {
     .child(h_flex().flex_none().gap(8).children(buttons));
 }
 
+function pair(id, left, right) {
+  return h_flex().id(id).w_full().gap(12)
+    .child(left.flex_1().min_w(0)).child(right.flex_1().min_w(0));
+}
+
 /** The frame both the dialog and the panel use: the surface, its corner marks, the three sections. */
 function hud(ui, id, header) {
+  const render = {
+    Codex: () => limitCard(ui, "Codex", ui.codex.rows, ui.codex.note),
+    Claude: usage, Toolkit: toolkit, Temperature: sensors, Memory: memory,
+    Battery: ui.battery && battery, "Wi-Fi": ui.wifi && wifi,
+  };
+  const keys = visibleSections(ui.prefs).filter(key => render[key]);
+  const grouped = systemGroup(keys);
+  const cards = [];
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
+    if (grouped.includes(key)) {
+      if (key === grouped[0]) cards.push(heading(ui, "System", grouped.includes("Temperature") ? fmtTemp(ui.headline) : ""));
+      if (ui.compact && ui.sectionState("fold-System")) continue;
+    }
+    const next = keys[i + 1];
+    const providers = ui.columns && ["Codex", "Claude"].includes(key) && ["Codex", "Claude"].includes(next);
+    const resources = ui.wide && ["Memory", "Battery"].includes(key) && ["Memory", "Battery"].includes(next);
+    const context = resources ? { ...ui, paired: true } : ui;
+    const first = render[key](context);
+    if (providers || resources) {
+      cards.push(pair(providers ? "aleph-providers" : "aleph-resources", first, render[next](context)));
+      i++;
+    } else cards.push(first);
+  }
+  if (!cards.length) cards.push(note(ui, "No sections visible. Choose Customize from the menu."));
   return div()
     .id(id)
     .relative()
@@ -381,7 +533,7 @@ function hud(ui, id, header) {
       v_flex()
         .size_full()
         .p(z(ui, 16, 24))
-        .gap(z(ui, 12, 16))
+        .gap(spacing(ui, 12, 16))
         .child(header)
         .child(
           v_flex()
@@ -389,14 +541,8 @@ function hud(ui, id, header) {
             .flex_1()
             .min_h(0)
             .overflow_y_scroll()
-            .gap(z(ui, 12, 16))
-            .child(limitCard(ui, "Codex", ui.codex.rows, ui.codex.note))
-            .child(usage(ui))
-            .child(toolkit(ui))
-            .child(label(ui, "System"))
-            .child(sensors(ui))
-            .child(memory(ui))
-            .when(Boolean(ui.battery), (el) => el.child(battery(ui)))
+            .gap(spacing(ui, 12, 16))
+            .children(cards)
         ),
     )
     .when(!ui.compact, (el) => el.children(corners()));
@@ -405,6 +551,10 @@ function hud(ui, id, header) {
 /** The dialog: the HUD, full size, with Show in… and close. */
 export function dialog(ui) {
   const { act } = ui;
+  const wide = (ui.width ?? 560) >= 540;
+  const columns = wide && !ui.usageNote && ui.usage.length <= 2 && ui.codex.rows.length > 0
+    && ui.codex.note.length <= 18 && (ui.toolkit?.defaults?.length ?? 0) <= 32;
+  ui = { ...ui, columns, wide };
   return hud(
     ui,
     "aleph-dialog",
@@ -427,8 +577,8 @@ function quickReadings(ui) {
   const out = [];
   const s = ui.usage.find((r) => r.id === "session");
   const c = ui.codex.rows.find(r => r.id === "session");
-  if (c) out.push({ key: "CODEX", value: c.value, level: c.level });
-  if (s) out.push({ key: "CLAUDE", value: s.value, level: s.level });
+  if (c) out.push({ key: "CODEX", value: c.value, level: c.level, share: c.share });
+  if (s) out.push({ key: "CLAUDE", value: s.value, level: s.level, share: s.share });
   const cpu = ui.sensors.find((c) => c.id === "cpu");
   if (cpu) out.push({ key: "CPU", value: cpu.value, level: cpu.level });
   else if (ui.headline != null) out.push({ key: "TEMP", value: fmtTemp(ui.headline), level: tempLevel(ui.headline) });
@@ -439,46 +589,73 @@ function quickReadings(ui) {
 /** In the status bar or tab bar: the sphere, ALEPH and a few readings, on its own dark pill. */
 export function strip(ui) {
   const { t, act } = ui;
-  const items = quickReadings(ui);
+  const width = ui.width ?? SIZES[ui.spot] ?? SIZES.status;
+  const wide = width >= 440;
+  const short = width < 330;
+  const selected = key => ui.prefs.bar.includes(key);
+  const keys = { CODEX: "Codex", CLAUDE: "Claude", CPU: "Temperature", TEMP: "Temperature", MEM: "Memory" };
+  const items = quickReadings(ui).filter(r => selected(keys[r.key]));
+  const tips = [];
+  if (selected("Codex")) tips.push(...ui.codex.rows.map(r => `Codex ${r.label} ${r.value} used · ${r.reset} · ${ui.codex.note}`));
+  if (selected("Claude")) tips.push(...usageTooltip(ui));
+  if (selected("Temperature")) tips.push(...ui.sensors.map(c => c.label + " " + c.value));
+  if (selected("Memory") && ui.memory) tips.push("Memory " + Math.round(ui.memoryParts[0].share) + "%");
+  if (selected("Battery") && ui.battery) {
+    items.push({ key: "BAT", value: ui.battery.value, level: ui.battery.level });
+    tips.push("Battery " + ui.battery.value + " · " + ui.battery.detail);
+  }
+  const traffic = ui.wifi?.history.at(-1);
+  if (selected("Wi-Fi") && traffic) {
+    items.push({ key: "Wi-Fi", value: `↓${traffic.down.toFixed(1)} ↑${traffic.up.toFixed(1)}` });
+    tips.push(`Wi-Fi ↓${traffic.down.toFixed(1)} ↑${traffic.up.toFixed(1)} Mbps`);
+  }
+  if (selected("Active agents") && ui.activity && ui.sessions) {
+    const active = ui.activity.running + ui.sessions.busy;
+    items.push({ key: "ACT", value: String(active) });
+    tips.push(active + " active agents");
+  }
+  const visible = [];
+  // shortcut: estimate mono widths until Herdr exposes measured text sizes.
+  let remaining = width - (wide ? 110 : short ? 48 : 64);
+  for (const item of items) {
+    const cost = item.key === "Wi-Fi" ? 8 * (item.value.length + 6) : short ? 58 : 69;
+    if (width < 175 || (width < 285 && visible.length === 2)) break;
+    if (remaining < cost) continue;
+    visible.push(item);
+    remaining -= cost;
+  }
+  const names = { CODEX: "CX", CLAUDE: "CL", MEM: "RAM" };
   return h_flex()
     .id("aleph-strip")
-    .size_full()
+    .size_full().overflow_hidden()
     .items_center()
     .justify_end()
-    .px(8)
+    .px(short ? 2 : 6)
     .when(ui.spot === "status", (el) => el.bg(t.chrome).border_t_1().border_color(t.border))
     .child(
-      h_flex()
-        .id("aleph-strip-open")
+      control(h_flex().id("aleph-strip-open"), act.open, "Open Aleph")
         .h(22)
-        .px(8)
-        .gap(10)
+        .px(short ? 4 : 6)
+        .gap(short ? 4 : 6)
         .items_center()
         .rounded(4)
         .bg(HUD.surface)
-        .cursor_pointer()
-        .hover((s) => s.bg(HUD.cardHigh))
-        .tooltip([...ui.codex.rows.map(r => `Codex ${r.label} ${r.value} used · ${r.reset} · ${ui.codex.note}`), ...usageTooltip(ui), ...ui.sensors.map(c => `${c.label} ${c.value}`), ...(ui.battery ? [`Battery ${ui.battery.value} · ${ui.battery.detail}`] : []), ui.time].join("\n"))
-        .on_click(() => act.open())
-        .child(h_flex().gap(6).items_center().child(orb(12)).child(label(ui, NAME, HUD.text)))
+        .tooltip([...tips, ui.time].join("\n"))
+        .child(h_flex().gap(6).items_center().child(orb(12)).when(wide, el => el.child(label(ui, NAME, HUD.text))))
         .children(
-          items.map((r, i) =>
-            h_flex()
-              .gap(4)
-              .items_center()
-              .when(i > 0, (el) => el.child(reading(ui, "·", HUD.outline)))
-              .child(reading(ui, r.key, HUD.textSoft))
-              .child(reading(ui, r.value, levelHue(r.level, HUD.textSoft))),
-          ),
+          visible.map(r => {
+            const color = levelHue(r.level, HUD.cyan);
+            const metric = h_flex().gap(3).items_center()
+              .child(reading(ui, short ? names[r.key] || r.key : r.key, HUD.textSoft, 11))
+              .child(reading(ui, r.value, levelHue(r.level, HUD.text), 12).font_medium());
+            if (r.share == null) return metric;
+            return v_flex().gap(1).child(metric)
+              .child(div().h(2).w_full().bg(HUD.track).child(div().h_full().w(r.share + "%").bg(color)));
+          }),
         )
-        .child(
-          mono(div().id("aleph-more").pl(4).text_size(12).text_color(HUD.outline).hover((s) => s.text_color(HUD.text)), ui)
-            .on_click((_e, cx) => {
-              cx.stop_propagation();
-              act.menu();
-            })
-            .child("⋯"),
-        ),
+        .when(width >= 75, el => el.child(
+          control(reading(ui, "⋯", HUD.textSoft).id("aleph-more").px(4).py(3), act.menu, "Show Aleph in…"),
+        )),
     );
 }
 
@@ -490,40 +667,32 @@ export function drawer(ui) {
   const frame = v_flex().id("aleph-drawer").size_full().rounded(8).bg(HUD.surface).border_1().border_color(HUD.track);
   if (!open) {
     return frame
-      .p(10)
-      .gap(8)
+      .p(6)
+      .gap(5)
       .items_center()
       .child(orb(18))
-      .children(items.filter((r) => r.key !== "MEM").map((r) => reading(ui, r.value, levelHue(r.level, HUD.text), 12)));
+      .children(items.filter((r) => r.key !== "MEM").map(r =>
+        v_flex().items_center().child(label(ui, r.key, HUD.textSoft, 10)).child(reading(ui, r.value, levelHue(r.level, HUD.text), 12))));
   }
   const status = overall(ui);
-  const mem = ui.memory ? `${gbNumber(ui.memoryParts[0].value)}/${Math.round(ui.memory.total / 1024 ** 3)} GB` : "–";
-  const cols = [
-    { key: "CPU", value: items.find((r) => r.key === "CPU" || r.key === "TEMP")?.value ?? "–", color: HUD.text },
-    { key: "MEMORY", value: mem, color: HUD.text },
-    ...items.filter(r => r.key === "CODEX").map(r => ({ ...r, color: levelHue(r.level, HUD.violet) })),
-    { key: "CLAUDE", value: items.find((r) => r.key === "CLAUDE")?.value ?? "–", color: HUD.cyan },
-  ];
+  const providers = items.filter(r => r.share != null);
+  const system = items.filter(r => r.share == null);
+  const active = ui.activity && ui.sessions ? ui.activity.running + ui.sessions.busy : null;
   return frame
-    .p(16)
-    .gap(12)
-    .justify_between()
-    .child(
-      h_flex()
-        .justify_between()
-        .items_center()
-        .child(h_flex().gap(8).items_center().child(orb(18)).child(wordmark(ui, 14)))
-        .child(reading(ui, STATUS_WORD[status], levelHue(status))),
-    )
-    .child(
-      h_flex()
-        .gap(8)
-        .p(8)
-        .rounded(4)
-        .bg(HUD.card)
-        .children(cols.map((c) => v_flex().flex_1().min_w(0).child(label(ui, c.key)).child(reading(ui, c.value, c.color)))),
-    )
-    .child(h_flex().justify_end().gap(8).child(chip("aleph-open", "Open", HUD.cyan, act.open, ui)).child(chip("aleph-more", "⋯", HUD.textSoft, act.menu, ui)));
+    .p(10).gap(8).overflow_y_scroll()
+    .child(h_flex().justify_between().items_center()
+      .child(h_flex().gap(8).items_center().child(orb(16)).child(wordmark(ui, 14)))
+      .child(reading(ui, system.length ? STATUS_WORD[status] : "–", levelHue(status))))
+    .children(providers.map(r => v_flex().gap(4)
+      .child(h_flex().justify_between().child(label(ui, r.key, HUD.textSoft)).child(reading(ui, r.value, levelHue(r.level))))
+      .child(cells(10, r.share, levelHue(r.level), { height: 5, gap: 2 }))))
+    .when(system.length > 0, el => el.child(h_flex().justify_between().flex_wrap().gap(6)
+      .children(system.map(r => h_flex().gap(4).items_center()
+        .child(label(ui, r.key)).child(reading(ui, r.value, levelHue(r.level, HUD.text)))))))
+    .child(h_flex().justify_end().items_center().gap(6)
+      .when(active != null, el => el.child(reading(ui, active + " active", active ? HUD.mint : HUD.outline).flex_1()))
+      .child(chip("aleph-open", "Open", HUD.cyan, act.open, ui))
+      .child(chip("aleph-more", "⋯", HUD.textSoft, act.menu, ui)));
 }
 
 /** The "Show in…" popup: a switch per place. */
@@ -538,7 +707,7 @@ export function menu(ui) {
       .gap(8)
       .items_center()
       .rounded(5)
-      .when(state.enabled, (el) => el.cursor_pointer().hover((h) => h.bg(t.hover)).on_click(() => act.place(s.id)))
+      .when(state.enabled, (el) => control(el, () => act.place(s.id), s.label))
       .when(!state.enabled, (el) => el.opacity(0.45).tooltip("This layout has no place for it"))
       .child(div().w(14).text_size(12).text_color(t.accent).child(state.on ? "✓" : ""))
       .child(div().flex_1().text_size(12.5).text_color(t.foreground).child(s.label));
@@ -548,10 +717,61 @@ export function menu(ui) {
     .p(6)
     .gap(2)
     .bg(t.popover)
+    .child(control(div().id("aleph-customize").px(10).py(6).rounded(5).text_size(13).text_color(t.foreground)
+      .child("Customize…"), act.customize, "Customize Aleph"))
     .child(div().px(10).py(6).text_size(11).text_color(t.dim).child("Show Aleph in"))
     .children(rows)
     .when(Boolean(ui.note), (el) => el.child(div().px(10).pt(6).text_size(11).text_color(t.dim).child(ui.note)));
 }
 
 /** The menu's size for its rows, so the popup fits it. */
-export const MENU_SIZE = { width: 240, height: 6 * 2 + 26 + SPOTS.length * 30 + 44 };
+export const MENU_SIZE = { width: 240, height: 6 * 2 + 56 + SPOTS.length * 30 + 44 };
+
+export function customize(ui) {
+  const { prefs, save } = ui;
+  const toggle = (list, key) => list.includes(key) ? list.filter(k => k !== key) : [...list, key];
+  const option = (id, name, on, action) =>
+    chip(id, (on ? "✓ " : "○ ") + name, on ? HUD.cyan : HUD.textSoft, action, ui);
+  const wrap = () => h_flex().flex_wrap().gap(6);
+  const body = v_flex().id("aleph-options").flex_1().min_h(0).overflow_y_scroll().gap(8)
+    .child(label(ui, "Sidebar & dialog"));
+  prefs.order.forEach((key, index) => {
+    const row = h_flex().gap(6).items_center()
+      .child(option("show-" + key, key, !prefs.hidden.includes(key), () => save({ hidden: toggle(prefs.hidden, key) })))
+      .child(div().flex_1());
+    for (const step of [-1, 1]) {
+      const target = index + step;
+      const direction = step < 0 ? "up" : "down";
+      const move = tag(ui, step < 0 ? "↑" : "↓").py(5).px(12).id(direction + "-" + key);
+      if (!prefs.order[target]) row.child(move.opacity(0.35));
+      else row.child(control(move, () => {
+        const order = [...prefs.order];
+        [order[index], order[target]] = [order[target], order[index]];
+        save({ order });
+      }, "Move " + key + " " + direction));
+    }
+    body.child(row);
+  });
+  const samples = {
+    Codex: "CX 32%", Claude: "CL 45%", Temperature: "CPU 42°C", Memory: "RAM 56%",
+    Battery: "BAT 80%", "Wi-Fi": "Wi-Fi ↓4.2 ↑0.3", "Active agents": "ACT 2",
+  };
+  body.child(label(ui, "Status & tab bars"))
+    .child(wrap().children(METRICS.map(key => option("bar-" + key, key, prefs.bar.includes(key),
+      () => save({ bar: toggle(prefs.bar, key) })))))
+    .child(label(ui, "Preview · sample values"))
+    .child(wrap().id("bar-preview").p(8).rounded(4).bg(HUD.card).child(orb(12))
+      .children(prefs.bar.map(key => reading(ui, samples[key]))))
+    .child(label(ui, "Panel density"))
+    .child(wrap().children(DENSITIES.map(density => option("density-" + density, density,
+      prefs.density === density, () => save({ density })))))
+    .child(wrap().child(option("privacy", "Privacy mode", prefs.privacy, () => save({ privacy: !prefs.privacy }))))
+    .child(note(ui, "Hide network and Toolkit names, including tooltips."));
+  return v_flex().size_full().p(16).gap(12).rounded(8).bg(HUD.surface)
+    .child(h_flex().items_center().justify_between().child(label(ui, "Customize Aleph", HUD.text, 14))
+      .child(chip("aleph-close", "✕", HUD.textSoft, ui.act.close, ui)))
+    .child(body)
+    .child(h_flex().justify_between()
+      .child(chip("reset", "Reset to defaults", HUD.textSoft, () => save(null), ui))
+      .child(chip("done", "Done", HUD.cyan, ui.act.close, ui)));
+}

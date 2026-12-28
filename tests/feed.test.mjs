@@ -42,10 +42,22 @@ test("polls inside their interval cost nothing", async () => {
   ]);
 });
 
-test("bars poll only the sensors", async () => {
-  const { feed, calls } = fake();
+test("bars refresh memory every 15 seconds without polling Wi-Fi", async () => {
+  const { feed, calls, advance } = fake();
+  feed.deps.wifi = true;
   await feed.poll({ memory: false });
-  assert.deepEqual(calls, ["/bin/aleph-sensors"]);
+  assert.deepEqual(calls.map(c => c.split(" ")[0]), ["/bin/aleph-sensors", "vm_stat", "sysctl"]);
+  advance(14000);
+  await feed.poll({ memory: false });
+  assert.equal(calls.filter(c => c === "vm_stat").length, 1);
+  advance(1000);
+  await feed.poll({ memory: false });
+  assert.equal(calls.filter(c => c === "vm_stat").length, 2);
+  assert.ok(feed.memory);
+  advance(15000);
+  feed.deps.exec = async () => { throw Error("offline"); };
+  await feed.poll({ memory: false });
+  assert.equal(feed.memory, null);
 });
 
 test("a failing sensor reader is reported, then cleared when it works", async () => {
@@ -100,10 +112,12 @@ test("usage is read once a minute, even by the bars, with the token kept off the
 test("a failed usage read keeps the last reading and says why", async () => {
   const { feed, advance } = usageFeed([`${BODY}\n200`, '{"error":"x"}\n401', new Error("spawn"), `${BODY}\n200`]);
   await feed.poll({ memory: false });
+  const lastSuccess = feed.usageAt;
   const v = feed.version;
   advance(60000);
   await feed.poll({ memory: false });
   assert.equal(feed.usage.session.pct, 42);
+  assert.equal(feed.usageAt, lastSuccess);
   assert.match(feed.usageError, /refresh its sign-in/);
   assert.ok(feed.version > v);
   advance(60000);
@@ -130,6 +144,7 @@ test("a saved usage reading shows at once and waits out its minute", async () =>
   const feed = new Feed({ exec, now: () => clock, sensorsBin: null, usage: true, store });
   await feed.poll({ memory: false });
   assert.equal(feed.usage.session.pct, 55);
+  assert.equal(feed.usageAt, 90000);
   assert.equal(calls.length, 0, "saved 10 s ago: no need to ask");
   clock = 150000;
   await feed.poll({ memory: false });
@@ -137,4 +152,18 @@ test("a saved usage reading shows at once and waits out its minute", async () =>
   assert.equal(feed.usage.session.pct, 42);
   assert.equal(JSON.parse(file).usage.session.pct, 42);
   assert.equal(JSON.parse(file).at, 150000);
+});
+
+test("selected metrics only poll their sources and never start a speed test", async () => {
+  const feed = new Feed({ wifi: true, sensorsBin: "test" });
+  const calls = [];
+  for (const name of ["Battery", "Toolkit", "Memory", "Activity", "Sessions", "Codex", "Usage", "Sensors"]) {
+    feed["poll" + name] = () => calls.push(name);
+  }
+  feed.wifi.poll = async () => calls.push("Wi-Fi");
+  feed.wifi.test = () => assert.fail("automatic speed test");
+  await feed.poll({ metrics: [] });
+  assert.deepEqual(calls, []);
+  await feed.poll({ memory: false, activity: true, metrics: ["Active agents", "Wi-Fi", "Battery"] });
+  assert.deepEqual(calls, ["Wi-Fi", "Activity", "Sessions", "Battery"]);
 });

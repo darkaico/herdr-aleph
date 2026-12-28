@@ -113,3 +113,16 @@ test("battery turns amber at 20% and red at 10%, only when running down", () => 
   assert.equal(batteryLevel({ pct: 9, onAC: true }), "ok");
   assert.equal(batteryLevel({ pct: 21, onAC: false }), "ok");
 });
+
+test("quota pace needs a future reset within the known window", () => {
+  const hour = 3600000;
+  const now = 100000;
+  const elapsed = (id, hours) => usageRows({ [id]: { pct: 72, resetsAt: now + hours * hour } }, now)[0].elapsed;
+  assert.equal(elapsed("session", 2.5), 50);
+  assert.equal(elapsed("week", 84), 50);
+  assert.equal(elapsed("opus", 168), 0);
+  assert.equal(elapsed("session", 6), null);
+  assert.equal(elapsed("week", 0), null);
+  assert.equal(elapsed("session", -1), null);
+  assert.equal(usageRows({ session: { pct: 72, resetsAt: null } }, now)[0].elapsed, null);
+});

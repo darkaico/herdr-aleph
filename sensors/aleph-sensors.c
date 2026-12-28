@@ -206,11 +206,14 @@ static void field(const char *name, const Group *g, int avg) {
   else printf("\"%s\":%.1f,", name, avg ? g->sum / g->n : g->max);
 }
 
+int wifi(const char *name);
+
 int main(int argc, char **argv) {
   if (argc > 1 && strcmp(argv[1], "--version") == 0) {
     puts("aleph-sensors 0.1.0");
     return 0;
   }
+  if (argc > 1 && !strcmp(argv[1], "--wifi")) return wifi(argc > 2 ? argv[2] : NULL);
   int have_smc = smc_open();
   if (have_smc) read_smc_cpu();
   read_hid(cpu.n > 0);
