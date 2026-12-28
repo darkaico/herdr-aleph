@@ -5,6 +5,7 @@ on:
     branches: [main]
   push:
     branches: [main]
+    tags: ['*']
 
 permissions:
   contents: read
@@ -30,15 +31,45 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: jq --version && pnpm test
 
+  changes:
+    name: Detect documentation changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      docs: ${{ steps.diff.outputs.docs }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: diff
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            python3 scripts/ci-docs.py "$BASE" "$HEAD_SHA" >> "$GITHUB_OUTPUT"
+          else
+            echo "docs=false" >> "$GITHUB_OUTPUT"
+          fi
+
   native:
-    name: Native build
-    runs-on: macos-15
+    name: Native build (${{ matrix.runner }})
+    needs: changes
+    if: needs.changes.outputs.docs != 'true'
+    strategy:
+      matrix:
+        runner: ${{ fromJSON(github.ref_type == 'tag' && '["macos-15-intel","macos-15"]' || '["macos-15-intel"]') }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: sh scripts/build-sensors.sh
+      - run: sh scripts/build-sensors.sh --universal
+      - run: lipo mods/herdr-aleph/bin/aleph-sensors -verify_arch x86_64
+      - run: lipo mods/herdr-aleph/bin/aleph-sensors -verify_arch arm64
       - run: mods/herdr-aleph/bin/aleph-sensors --version
 
   secrets-scan:
@@ -61,12 +92,20 @@ jobs:
   # Preserve the required check configured on main.
   checks:
     name: Aleph checks
-    needs: [core, native, secrets-scan]
+    needs: [changes, core, native, secrets-scan]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
-      - name: Require every job to pass
+      - name: Require successful checks and validate any native skip
         env:
           RESULTS: ${{ toJSON(needs) }}
-        run: echo "$RESULTS" | jq -e 'all(.[]; .result == "success")'
+          EVENT: ${{ github.event_name }}
+        run: |
+          echo "$RESULTS" | jq -e '
+            .changes.result == "success" and
+            .core.result == "success" and
+            .["secrets-scan"].result == "success" and
+            (.native.result == "success" or
+              (env.EVENT == "pull_request" and .changes.outputs.docs == "true" and .native.result == "skipped"))
+          '
