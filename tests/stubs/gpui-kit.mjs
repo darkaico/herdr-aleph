@@ -1,13 +1,28 @@
 // A tiny stand-in for gpui-kit: every style call is recorded and chains; children are kept.
 export class View {}
 
+const attached = new WeakSet();
+
+function checkUnused(element) {
+  if (attached.has(element)) throw Error(element.kind + " was already added to a parent");
+}
+
 export function el(kind = "div") {
   const node = { kind, styles: [], kids: [] };
+  function append(child) {
+    if (child && typeof child === "object") {
+      checkUnused(child);
+      attached.add(child);
+    }
+    node.kids.push(child);
+    return proxy;
+  }
   const proxy = new Proxy(node, {
     get(target, key) {
       if (key in target) return target[key];
-      if (key === "child") return (c) => (target.kids.push(c), proxy);
-      if (key === "children") return (cs) => (target.kids.push(...cs), proxy);
+      checkUnused(proxy);
+      if (key === "child") return append;
+      if (key === "children") return (cs) => (cs.forEach(append), proxy);
       if (key === "when") return (cond, fn) => (cond ? fn(proxy) : proxy);
       return (...args) => (target.styles.push([key, ...args]), proxy);
     },

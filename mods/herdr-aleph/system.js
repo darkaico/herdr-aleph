@@ -154,7 +154,7 @@ export function memoryFrom(vmText, sysctlText) {
     compressed,
     free: total - used,
     pressure: Number.isFinite(freePct) ? 100 - freePct : null,
-    level: pressureLevel >= 4 ? "hot" : pressureLevel >= 2 ? "warm" : "ok",
+    level: pressureLevel >= 4 ? "hot" : pressureLevel >= 2 ? "warm" : pressureLevel === 1 ? "ok" : null,
   };
 }
 
@@ -227,7 +227,11 @@ export function usageRows(u, now) {
   if (!u) return [];
   return LIMITS.filter(([id]) => u[id]).map(([id, , label]) => {
     const { pct, resetsAt } = u[id];
-    return { id, label, value: fmtPct(pct), level: usageLevel(pct), share: Math.max(0, Math.min(100, pct)), reset: fmtReset(resetsAt, now) };
+    const duration = (id === "session" ? 5 : 168) * 3600000;
+    const remaining = resetsAt - now;
+    const elapsed = Number.isFinite(resetsAt) && remaining > 0 && remaining <= duration
+      ? Math.floor(100 * (duration - remaining) / duration) : null;
+    return { id, label, elapsed, value: fmtPct(pct), level: usageLevel(pct), share: Math.max(0, Math.min(100, pct)), reset: fmtReset(resetsAt, now) };
   });
 }
 
@@ -341,4 +345,9 @@ export function toolkitView(t, filter = "All") {
     return { key, items, total: names.size, limit: SKILL_CHIPS };
   });
   return { sections, filter, tooltip: tooltip.join("\n"), defaults: t.defaults?.join(" · "), warnings: t.warnings ?? [] };
+}
+
+export function readingAge(at, now) {
+  const minutes = Math.max(0, Math.floor((now - at) / 60000));
+  return minutes < 1 ? "just now" : minutes < 60 ? minutes + "m ago" : minutes < 1440 ? Math.floor(minutes / 60) + "h ago" : Math.floor(minutes / 1440) + "d ago";
 }

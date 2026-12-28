@@ -1,4 +1,4 @@
-import { usageRows } from "./system.js";
+import { readingAge, usageRows } from "./system.js";
 
 // Resumed sessions can live in older folders. Only return quota metadata.
 export const CODEX_SCRIPT = `
@@ -39,15 +39,14 @@ export function codexView(snapshot, now) {
   if (!snapshot) return { rows: [], note: "No local usage" };
   const { at, plan, limits } = snapshot;
   const rows = usageRows(limits, now).filter(r => limits[r.id].resetsAt > now);
-  const minutes = Math.max(0, Math.floor((now - at) / 60000));
-  const age = minutes < 1 ? "just now" : minutes < 60 ? minutes + "m ago" : minutes < 1440 ? Math.floor(minutes / 60) + "h ago" : Math.floor(minutes / 1440) + "d ago";
+  const age = readingAge(at, now);
   return { rows, note: [plan, rows.length ? age : "Snapshot expired"].filter(Boolean).join(" · ") };
 }
 
 export function activityText(counts) {
   const labels = {
     approval: "awaiting approval", input: "awaiting input", running: "running",
-    failed: "failed", completed: "last turn completed", idle: "idle", unknown: "unknown",
+    failed: "failed", completed: "completed", idle: "idle", unknown: "unknown",
   };
   if (!counts || Object.keys(labels).some(k => !Number.isSafeInteger(counts[k]) || counts[k] < 0))
     return "activity unavailable";
