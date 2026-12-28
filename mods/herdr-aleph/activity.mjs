@@ -75,7 +75,7 @@ export function readActivity(path = join(home, "app-server-control/app-server-co
     });
     socket.once("open", async () => {
       try {
-        await call("initialize", { clientInfo: { name: "aleph", title: "Aleph", version: "0.0.1" } });
+        await call("initialize", { clientInfo: { name: "aleph", title: "Aleph", version: "0.1.0" } });
         send({ method: "initialized" });
         resolve(await collectActivity(call));
       } catch (error) {
