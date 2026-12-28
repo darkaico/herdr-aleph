@@ -94,5 +94,5 @@ Verified with 70 passing tests, `pnpm check` and separate Herdr checks of the me
 
 ## Owner checks
 
-- [ ] Confirm repository name, copyright attribution and artwork rights.
+- [x] Confirm repository name, copyright attribution and artwork rights.
 - [ ] Review the release candidate and approve publication.
